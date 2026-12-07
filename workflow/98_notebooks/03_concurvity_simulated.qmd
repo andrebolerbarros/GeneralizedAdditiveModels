@@ -1,0 +1,86 @@
+---
+title: "Concurvity: when one smooth can stand in for another"
+format:
+  html:
+    embed-resources: true
+    toc: true
+---
+
+Concurvity is the GAM analogue of collinearity: one smooth term can be approximated by the others. The dependence can be nonlinear, so a linear correlation may not reveal it.
+
+```{r}
+#| label: setup
+#| message: false
+library(mgcv)
+library(ggplot2)
+```
+
+## Data
+
+`x2` is either independent of `x1`, or a noisy **nonlinear** function of it. The response is generated the same way in both cases.
+
+```{r}
+f1 <- function(x) sin(2 * pi * x)
+f2 <- function(x) 4 * (x - 0.5)^2
+simulate <- function(dependent, n = 300) {
+  x1 <- runif(n)
+  x2 <- if (dependent) 4 * (x1 - 0.5)^2 + rnorm(n, sd = 0.03) else runif(n)
+  data.frame(x1, x2, y = f1(x1) + f2(x2) + rnorm(n, sd = 0.3))
+}
+set.seed(3)
+ind <- simulate(FALSE)
+dep <- simulate(TRUE)
+c(independent = cor(ind$x1, ind$x2), dependent = cor(dep$x1, dep$x2))
+```
+
+```{r}
+both <- rbind(data.frame(ind, case = "independent"),
+              data.frame(dep, case = "dependent"))
+ggplot(both, aes(x1, x2)) + geom_point(alpha = 0.4) + facet_wrap(~case)
+```
+
+## Measuring it
+
+```{r}
+fit <- function(d) gam(y ~ s(x1) + s(x2), data = d, method = "REML")
+m_ind <- fit(ind)
+m_dep <- fit(dep)
+concurvity(m_ind, full = TRUE)
+concurvity(m_dep, full = TRUE)
+```
+
+Values run from 0 (none) to 1 (a term is entirely reproducible from the others). `mgcv` reports three measures (`worst`, `observed`, `estimate`); see `?concurvity` for how they differ. `full = FALSE` shows which pairs of terms are involved.
+
+## What it does to the estimates
+
+One dataset can be lucky, so repeat the simulation and look at how much the estimated effect of `x2` varies. Each curve is centred, and compared with the centred truth over the range of `x2` seen in that dataset.
+
+```{r}
+set.seed(4)
+one <- function(dependent) {
+  d <- simulate(dependent)
+  m <- fit(d)
+  tm <- predict(m, type = "terms", se.fit = TRUE)
+  err <- (tm$fit[, "s(x2)"] - mean(tm$fit[, "s(x2)"])) - (f2(d$x2) - mean(f2(d$x2)))
+  c(rmse_s_x2 = sqrt(mean(err^2)),
+    mean_se_s_x2 = mean(tm$se.fit[, "s(x2)"]),
+    rmse_fitted = sqrt(mean((fitted(m) - f1(d$x1) - f2(d$x2))^2)))
+}
+res <- sapply(c(independent = FALSE, dependent = TRUE),
+              function(dp) rowMeans(replicate(100, one(dp))))
+round(res, 3)
+```
+
+With dependent predictors, the error and standard error of the single term `s(x2)` are about four times larger, while the overall fitted values are about as accurate as before. Note that the linear correlation between `x1` and `x2` was close to zero. The two cases also differ in the distribution of `x2`, so this illustrates the effect and does not isolate it exactly.
+
+## In practice
+
+- Check `concurvity()` whenever predictors could be related.
+- If it is high, be careful interpreting individual smooths, even if predictions look good.
+- Options include dropping or combining terms, or using subject knowledge to decide which variable belongs in the model.
+
+## Session info
+
+```{r}
+sessionInfo()
+```

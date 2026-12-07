@@ -1,0 +1,134 @@
+---
+title: "Hierarchical GAMs: smooths that vary by group"
+format:
+  html:
+    embed-resources: true
+    toc: true
+---
+
+Several groups share a nonlinear trend but each deviates from it. We compare ways of modelling this, following the structures described by Pedersen et al. (2019), on data where the truth is known.
+
+```{r}
+#| label: setup
+#| message: false
+library(mgcv)
+library(ggplot2)
+set.seed(2)
+```
+
+## Data
+
+Eight groups share one global curve. Each adds its own offset and its own smooth deviation. The last group has few observations.
+
+```{r}
+groups <- paste0("g", 1:8)
+global <- function(x) sin(2 * pi * x)
+offset <- setNames(rnorm(8, sd = 0.4), groups)
+amp <- setNames(rnorm(8, sd = 0.4), groups)
+truth <- function(x, g) global(x) + offset[g] + amp[g] * cos(2 * pi * x)
+n <- setNames(c(rep(60, 7), 8), groups)
+
+dat <- data.frame(g = factor(rep(groups, n), levels = groups))
+dat$x <- runif(nrow(dat))
+dat$y <- unname(truth(dat$x, as.character(dat$g))) + rnorm(nrow(dat), sd = 0.4)
+```
+
+## Models
+
+| Name | Structure |
+|---|---|
+| G | one shared smooth, plus a random intercept per group |
+| GS | shared smooth, plus group deviations with a **common** smoothing parameter (`bs = "fs"`) |
+| I | a **separate** smooth per group, each with its own smoothing parameter, no shared smooth |
+
+```{r}
+mG <- gam(y ~ s(x, k = 10) + s(g, bs = "re"),
+          data = dat, method = "REML")
+mGS <- gam(y ~ s(x, k = 10) + s(x, g, bs = "fs", k = 10, m = 1),
+           data = dat, method = "REML")
+mI <- gam(y ~ g + s(x, by = g, k = 10),
+          data = dat, method = "REML")
+models <- list(G = mG, GS = mGS, I = mI)
+```
+
+## Fits against the truth
+
+```{r}
+#| fig-width: 10
+#| fig-height: 6
+grid <- expand.grid(x = seq(0, 1, length.out = 200),
+                    g = factor(groups, levels = groups))
+grid$truth <- unname(truth(grid$x, as.character(grid$g)))
+preds <- do.call(rbind, lapply(names(models), function(nm) {
+  data.frame(grid, fit = as.numeric(predict(models[[nm]], grid)), model = nm)
+}))
+ggplot(preds, aes(x)) +
+  geom_point(data = dat, aes(y = y), alpha = 0.2) +
+  geom_line(aes(y = fit, colour = model)) +
+  geom_line(aes(y = truth), linetype = "dashed") +
+  facet_wrap(~g, ncol = 4) +
+  labs(y = "y", caption = "Dashed: true curve for the group.")
+```
+
+Curves are drawn over the whole range of `x`, which for the small group extends beyond its own observations.
+
+## Error against the truth
+
+Only possible because the data are simulated.
+
+```{r}
+rmse <- sapply(names(models), function(nm) {
+  p <- preds[preds$model == nm, ]
+  tapply((p$fit - p$truth)^2, p$g, function(e) sqrt(mean(e)))
+})
+round(rmse, 3)
+round(colMeans(rmse), 3)
+AIC(mG, mGS, mI)
+```
+
+In this dataset, GS and I are close overall and both are far better than G, which cannot let the shape differ between groups. For the small group `g8`, I happens to be closer to the truth than GS.
+
+The `gam.side` warning about repeated 1-d smooths appears because GS contains both a shared `s(x)` and a factor smooth of `x`.
+
+## Repeating the simulation
+
+One dataset can be lucky, so draw new groups and data 100 times.
+
+```{r}
+#| warning: false
+set.seed(5)
+one <- function() {
+  off <- setNames(rnorm(8, sd = 0.4), groups)
+  am <- setNames(rnorm(8, sd = 0.4), groups)
+  tr <- function(x, g) global(x) + off[g] + am[g] * cos(2 * pi * x)
+  d <- data.frame(g = factor(rep(groups, n), levels = groups))
+  d$x <- runif(nrow(d))
+  d$y <- unname(tr(d$x, as.character(d$g))) + rnorm(nrow(d), sd = 0.4)
+  ms <- list(
+    G = gam(formula(mG), data = d, method = "REML"),
+    GS = gam(formula(mGS), data = d, method = "REML"),
+    I = gam(formula(mI), data = d, method = "REML"))
+  t0 <- unname(tr(grid$x, as.character(grid$g)))
+  sapply(ms, function(m) {
+    e <- tapply((as.numeric(predict(m, grid)) - t0)^2, grid$g,
+                function(v) sqrt(mean(v)))
+    c(large_groups = mean(e[1:7]), small_group = e[["g8"]])
+  })
+}
+reps <- replicate(100, one())
+round(apply(reps, c(1, 2), median), 3)
+```
+
+The table gives median errors over the repeats. For the large groups, GS and I are similar. For the small group, the error of I is typically about twice that of GS: borrowing information helps, even though the single dataset above happened to show the opposite. G does nearly as well as GS there, but much worse on the large groups.
+
+The result applies to this setup (how much the groups differ, noise level, 60 versus 8 observations), not to hierarchical GAMs in general.
+
+## Session info
+
+```{r}
+sessionInfo()
+```
+
+## Reference
+
+Pedersen, Miller, Simpson & Ross (2019). Hierarchical generalized additive models in ecology: an introduction with mgcv. *PeerJ* 7:e6876.

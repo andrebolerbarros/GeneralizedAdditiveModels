@@ -59,7 +59,8 @@ How far the fitted smooths can be trusted depends on these checks:
 The worked examples use **simulated data with a known ground truth**, so recovered smooths can be compared with the generating function.
 
 - Done: [`workflow/98_notebooks/01_gam_basics_simulated.qmd`](workflow/98_notebooks/01_gam_basics_simulated.qmd), a single smooth with basis-dimension checks.
-- Planned: hierarchical GAMs, concurvity, `hnp` / `mgcViz` adequacy checks, and `mvgam` for time series.
+- Done: [hierarchical GAMs](workflow/98_notebooks/02_hierarchical_gams_simulated.qmd) and [concurvity](workflow/98_notebooks/03_concurvity_simulated.qmd).
+- Planned: `hnp` / `mgcViz` adequacy checks, and `mvgam` for time series.
 - For real data later, the [`gamair`](https://cran.r-project.org/package=gamair) package ships the datasets from Wood's book.
 
 ## 6. Tooling
